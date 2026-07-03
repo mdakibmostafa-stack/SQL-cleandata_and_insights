@@ -1,0 +1,34 @@
+# SQL Server
+*.mdf
+*.ldf
+*.ndf
+*.log
+*.sqlplan
+*.sqlsuo
+*.sqlps
+*.ssmssettings
+
+# Database backups
+*.bak
+*.trn
+*.dif
+
+# OS
+Thumbs.db
+.DS_Store
+Desktop.ini
+
+# Editor
+*.sln
+*.suo
+*.user
+*.userosscache
+*.vs/
+.vscode/
+.idea/
+*.swp
+
+# Temp
+*.tmp
+temp/
+logs/

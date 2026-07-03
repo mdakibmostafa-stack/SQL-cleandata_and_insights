@@ -1,0 +1,191 @@
+1.Total transactions and total cash received for each department:
+select
+d. dept_name,
+count(p.payment_id) as totaltransactions,
+sum(p.amount_paid) as totalcashrecieved
+from Departments d
+join Students s on d.dept_id = s.dept_id
+join Fees f on s.student_id = f.student_id
+join Payments p on f.fee_id = p.fee_id
+where p.status = 'Completed'
+group by d.dept_name
+order by totalcashrecieved desc;
+
+2. Uncollected fees and pending invoices for each department. it shows the total amount of fees that are still unpaid and the number of pending invoices for each department, helping to identify areas with potential revenue loss.
+select
+d.dept_name,
+count(f.fee_id) as pendinginvoices,
+sum(f.amount) as totaluncollectedamount
+from Departments d
+join Students s on d.dept_id = s.dept_id
+join Fees f on s.student_id = f.student_id
+where f.status = 'Unpaid'
+group by d.dept_name
+order by totaluncollectedamount desc;
+
+3. Financial Hardships among top students
+
+select
+s.student_id,
+s.name,
+s.cgpa,
+sum(f.amount) as unpaidtutionamount
+from Students s
+join Fees f on s.student_id = f.student_id
+where s.cgpa >= 3.5 and f.status = 'Unpaid'
+group by s.student_id, s.name, s.cgpa
+order by unpaidtutionamount desc;
+
+4. research budet allocation and utilization
+
+select
+d.dept_name,
+COUNT(rp.project_id) as totalprojects,
+SUM(rp.budget) as totalbudget
+from Departments d
+join ResearchProjects rp on d.dept_id = rp.dept_id
+group by d.dept_name
+order by totalbudget desc;
+
+5. high demand courses and sections with allocated amount of faculties and shortages
+
+select
+c.course_code,
+c.course_name,
+count(s.section_id) as totalsections,
+count(distinct s.faculty_id) as totalfacultyassigned
+from Courses c
+join Sections s on c.course_id = s.course_id
+group by c.course_id, c.course_code, c.course_name
+having count (s.section_id) > COUNT(distinct s.faculty_id)
+order by totalsections desc;
+
+6. Dead Curriculums and courses with no enrollments in the last 3 years, it helps to identify courses that may need to be updated or removed from the curriculum.
+
+select
+c.course_code,
+c.course_name,
+d.dept_name as Department,
+count(e.enrollment_id) as totalenrollments
+from Courses c
+join Departments d on c.dept_id = d.dept_id
+left join Enrollments e on c.course_id = e.course_id
+where e.year >= 2024 or e.year is null
+group by c.course_code,c.course_name,d.dept_name
+order by totalenrollments asc;
+
+
+7.Cross-disciplinary projects and collaborations between departments, it shows the number of research projects that involve collaboration between different departments, which can indicate the level of interdisciplinary research happening at the institution.
+
+select
+hd.dept_name as HostingDepartment,
+cd.dept_name as CollaboratingDepartment,
+count(distinct rp.project_id) as crossdisciplinaryprojects,
+count(pm.student_id) as totalstudentsinvolved
+from researchprojects rp
+join Departments hd on rp.dept_id = hd.dept_id
+join projectmembers pm on rp.project_id = pm.project_id
+join students s on pm.student_id = s.student_id
+join Departments cd on s.dept_id = cd.dept_id
+where rp.dept_id != s.dept_id
+group by hd.dept_name, cd.dept_name
+order by crossdisciplinaryprojects desc;
+
+8. Students with severe academic risk. It identifies students who are at risk of academic failure based on their CGPA and the number of failed courses, allowing for early intervention and support.
+
+select
+s.student_id,
+s.name,
+s.cgpa,
+count(a.attendance_id) as totalabsences
+from students s
+join Attendance a on s.student_id = a.student_id
+where s.cgpa < 2.5 and a.status = 'Absent'
+group by s.student_id, s.name, s.cgpa
+having COUNT(a.attendance_id) > 5
+order by s.cgpa asc, totalabsences desc;
+
+9. library borrowing habits and popular books. It shows the most frequently borrowed books and the students who borrow them, which can help the library make informed decisions about book acquisitions and understand student interests.
+
+select
+lb.title as BookTitle,
+count(bi.issue_id) as Totaltimesborrowed,
+avg(s.cgpa) as AverageCgpaOfBorrowers
+from LibraryBooks lb
+join BookIssues bi on lb.book_id = bi.book_id
+join Students s on bi.student_id = s.student_id
+group by lb.title
+order by Totaltimesborrowed desc;
+
+10. Grading without Payment: It identifies students who have received grades for courses but have unpaid fees, which can help the institution address issues of non-payment and ensure that students are meeting their financial obligations.
+
+select
+s.student_id,
+s.name,
+sum(f.amount) as TotalUnpaidFees,
+COUNT(g.grade_id) as TotalGradesReceived
+from Students s
+join Fees f on s.student_id = f.student_id
+join Enrollments e on s.student_id = e.student_id
+join Grades g on e.enrollment_id = g.enrollment_id
+where f.status = 'Unpaid'
+group by s.student_id, s.name
+having sum(f.amount)>0
+order by TotalUnpaidFees desc, TotalGradesReceived desc;
+
+11.Student Engagement Risk Audit (Zero Academic Activity Detection)
+
+SELECT
+	s.student_id,
+	s.name,
+	s.email,
+	d.dept_name
+FROM dbo.Students s
+JOIN dbo.Departments d ON s.dept_id = d.dept_id
+LEFT JOIN dbo.Attendance a ON s.student_id = a.student_id
+LEFT JOIN dbo.ExamResults er ON s.student_id = er.student_id
+WHERE a.attendance_id IS NULL AND er.result_id IS NULL;
+
+
+12. Departmental Revenue & Enrollment Performance Analysis
+
+WITH DeptRevenue AS (
+	SELECT
+    	s.dept_id,
+    	SUM(TRY_CAST(f.amount AS DECIMAL(18,2))) AS Total_Revenue
+	FROM dbo.Fees f
+	JOIN dbo.Students s ON f.student_id = s.student_id
+	GROUP BY s.dept_id
+),
+DeptEnrollments AS (
+	SELECT
+    	c.dept_id,
+    	COUNT(e.enrollment_id) AS Total_Enrollments
+	FROM dbo.Enrollments e
+	JOIN dbo.Courses c ON e.course_id = c.course_id
+	GROUP BY c.dept_id
+)
+SELECT TOP 5
+	d.dept_name AS Department_Category,
+	ISNULL(de.Total_Enrollments, 0) AS Total_Enrollments,
+	ISNULL(dr.Total_Revenue, 0) AS Total_Revenue,
+	ISNULL(dr.Total_Revenue, 0) / NULLIF(ISNULL(de.Total_Enrollments, 0), 0) AS Avg_Revenue_Per_Enrollment
+FROM dbo.Departments d
+LEFT JOIN DeptRevenue dr ON d.dept_id = dr.dept_id
+LEFT JOIN DeptEnrollments de ON d.dept_id = de.dept_id
+ORDER BY Total_Revenue DESC;
+
+
+13. student burnout risk: identifies students who are enrolled in a high number of courses and have a low CGPA, which could indicate a risk of burnout or academic overload.
+
+select
+s.student_id,
+s.name,
+s.cgpa,
+count(e.course_id) as TotalCoursesEnrolled
+from Students s
+join Enrollments e on s.student_id = e.student_id
+where s.cgpa < 2.5
+group by s.student_id, s.name,s.cgpa
+having count(e.course_id) >=6
+order by TotalCoursesEnrolled desc, s.cgpa asc;

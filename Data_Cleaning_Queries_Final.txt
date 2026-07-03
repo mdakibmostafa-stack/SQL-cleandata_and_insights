@@ -1,0 +1,718 @@
+/* =========================================================
+   DATABASE CLEANUP & NORMALIZATION SCRIPT
+
+   PURPOSE:
+   - Clean duplicate data
+   - Standardize DATE columns
+   - Add Primary Keys
+   - Add Foreign Keys
+   - Enforce Referential Integrity
+   - Normalize schema
+
+   DATABASE: MSSQL Server
+   ========================================================= */
+
+
+/* =========================================================
+   1. COURSES
+   ========================================================= */
+
+-- Check duplicates
+SELECT course_id, COUNT(*) AS duplicate_count
+FROM dbo.Courses
+GROUP BY course_id
+HAVING COUNT(*) > 1;
+
+-- Ensure course_id is NOT NULL
+ALTER TABLE dbo.Courses
+ALTER COLUMN course_id INT NOT NULL;
+
+-- Add Primary Key
+ALTER TABLE dbo.Courses
+ADD CONSTRAINT PK_Courses
+PRIMARY KEY (course_id);
+
+-- Standardize Course Codes to Uppercase for consistency
+UPDATE dbo.Courses
+SET course_code = UPPER(course_code);
+
+
+/* =========================================================
+   2. FACULTY
+   ========================================================= */
+
+-- Check duplicates
+SELECT faculty_id, COUNT(*) AS duplicate_count
+FROM dbo.Faculty
+GROUP BY faculty_id
+HAVING COUNT(*) > 1;
+
+ALTER TABLE dbo.Faculty
+ALTER COLUMN faculty_id INT NOT NULL;
+
+ALTER TABLE dbo.Faculty
+ADD CONSTRAINT PK_Faculty
+PRIMARY KEY (faculty_id);
+
+-- Clean Faculty Phone Numbers (Remove country codes and standardize)
+UPDATE dbo.Faculty SET phone = REPLACE(phone, '+', '') WHERE phone LIKE '+%';
+UPDATE dbo.Faculty SET phone = LEFT(phone, 11) WHERE LEN(phone) > 11;
+UPDATE dbo.Faculty SET phone = '0' + phone WHERE LEN(phone) = 10;
+
+
+/* =========================================================
+   3. SECTIONS
+   ========================================================= */
+
+SELECT TOP 5 *
+FROM dbo.Sections;
+
+-- Check duplicates
+SELECT section_id, COUNT(*) AS duplicate_count
+FROM dbo.Sections
+GROUP BY section_id
+HAVING COUNT(*) > 1;
+
+ALTER TABLE dbo.Sections
+ALTER COLUMN section_id INT NOT NULL;
+
+ALTER TABLE dbo.Sections
+ADD CONSTRAINT PK_Sections
+PRIMARY KEY (section_id);
+
+ALTER TABLE dbo.Sections
+ADD CONSTRAINT FK_Sections_Courses
+FOREIGN KEY (course_id)
+REFERENCES dbo.Courses(course_id);
+
+ALTER TABLE dbo.Sections
+ADD CONSTRAINT FK_Sections_Faculty
+FOREIGN KEY (faculty_id)
+REFERENCES dbo.Faculty(faculty_id);
+
+
+/* =========================================================
+   4. ENROLLMENTS
+   ========================================================= */
+
+-- Remove duplicates
+DELETE FROM dbo.Enrollments
+WHERE enrollment_id NOT IN (
+    SELECT MIN(enrollment_id)
+    FROM dbo.Enrollments
+    GROUP BY student_id, course_id, semester, year
+);
+
+-- NORMALIZATION (2NF): Remove redundant grade column.
+-- The outcome (grade) is now managed in the dedicated dbo.Grades table.
+ALTER TABLE dbo.Enrollments
+DROP COLUMN grade;
+
+-- Detect anomalies in enrollment_date_str before conversion
+SELECT enrollment_id, enrollment_date_str
+FROM dbo.Enrollments
+WHERE ISDATE(enrollment_date_str) = 0;
+
+-- Nullify invalid date strings to prevent conversion errors
+UPDATE dbo.Enrollments
+SET enrollment_date_str = NULL
+WHERE ISDATE(enrollment_date_str) = 0;
+
+-- Convert enrollment_date_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.Enrollments
+ADD enrollment_date DATE;
+
+UPDATE dbo.Enrollments
+SET enrollment_date = TRY_CONVERT(DATE, enrollment_date_str, 120);
+
+ALTER TABLE dbo.Enrollments
+DROP COLUMN enrollment_date_str;
+
+-- Check orphan students
+SELECT DISTINCT e.student_id
+FROM dbo.Enrollments e
+LEFT JOIN dbo.Students s
+    ON e.student_id = s.student_id
+WHERE s.student_id IS NULL;
+
+-- Check orphan courses
+SELECT DISTINCT e.course_id
+FROM dbo.Enrollments e
+LEFT JOIN dbo.Courses c
+    ON e.course_id = c.course_id
+WHERE c.course_id IS NULL;
+
+ALTER TABLE dbo.Enrollments
+ALTER COLUMN enrollment_id INT NOT NULL;
+
+ALTER TABLE dbo.Enrollments
+ADD CONSTRAINT PK_Enrollments
+PRIMARY KEY (enrollment_id);
+
+ALTER TABLE dbo.Enrollments
+ADD CONSTRAINT UQ_Enrollments_Composite
+UNIQUE (student_id, course_id, semester, year);
+
+ALTER TABLE dbo.Enrollments
+ADD CONSTRAINT FK_Enrollments_Students
+FOREIGN KEY (student_id)
+REFERENCES dbo.Students(student_id);
+
+ALTER TABLE dbo.Enrollments
+ADD CONSTRAINT FK_Enrollments_Courses
+FOREIGN KEY (course_id)
+REFERENCES dbo.Courses(course_id);
+
+
+/* =========================================================
+   5. ALUMNI
+   ========================================================= */
+
+-- Check duplicates
+SELECT student_id, COUNT(*) AS duplicate_count
+FROM dbo.Alumni
+GROUP BY student_id
+HAVING COUNT(*) > 1;
+
+ALTER TABLE dbo.Alumni
+ALTER COLUMN alumni_id INT NOT NULL;
+
+ALTER TABLE dbo.Alumni
+ADD CONSTRAINT PK_Alumni
+PRIMARY KEY (alumni_id);
+
+ALTER TABLE dbo.Alumni
+ADD CONSTRAINT FK_Alumni_Students
+FOREIGN KEY (student_id)
+REFERENCES dbo.Students(student_id);
+
+
+/* =========================================================
+   6. ATTENDANCE
+   ========================================================= */
+
+-- Check duplicate attendance records
+SELECT student_id, course_id, attendance_date_str, COUNT(*) AS duplicate_count
+FROM dbo.Attendance
+GROUP BY student_id, course_id, attendance_date_str
+HAVING COUNT(*) > 1;
+
+-- Convert attendance_date_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.Attendance
+ADD attendance_date DATE;
+
+UPDATE dbo.Attendance
+SET attendance_date =
+    TRY_CONVERT(DATE, attendance_date_str, 105);
+
+ALTER TABLE dbo.Attendance
+DROP COLUMN attendance_date_str;
+
+ALTER TABLE dbo.Attendance
+ALTER COLUMN attendance_id INT NOT NULL;
+
+ALTER TABLE dbo.Attendance
+ADD CONSTRAINT PK_Attendance
+PRIMARY KEY (attendance_id);
+
+ALTER TABLE dbo.Attendance
+ADD CONSTRAINT FK_Attendance_Students
+FOREIGN KEY (student_id)
+REFERENCES dbo.Students(student_id);
+
+ALTER TABLE dbo.Attendance
+ADD CONSTRAINT FK_Attendance_Sections
+FOREIGN KEY (section_id)
+REFERENCES dbo.Sections(section_id);
+
+
+/* =========================================================
+   7. LIBRARYBOOKS
+   ========================================================= */
+
+-- Check duplicates
+SELECT book_id, COUNT(*) AS duplicate_count
+FROM dbo.LibraryBooks
+GROUP BY book_id
+HAVING COUNT(*) > 1;
+
+ALTER TABLE dbo.LibraryBooks
+ALTER COLUMN book_id INT NOT NULL;
+
+ALTER TABLE dbo.LibraryBooks
+ADD CONSTRAINT PK_LibraryBooks
+PRIMARY KEY (book_id);
+
+
+/* =========================================================
+   8. BOOKISSUES
+   ========================================================= */
+
+-- Convert all date string columns to proper DATE columns (safe add -> update -> drop pattern)
+ALTER TABLE dbo.BookIssues
+ADD issue_date DATE,
+    due_date DATE,
+    return_date DATE;
+
+UPDATE dbo.BookIssues
+SET issue_date =
+        TRY_CONVERT(DATE, issue_date_str, 105),
+    due_date =
+        TRY_CONVERT(DATE, due_date_str, 105),
+    return_date =
+        TRY_CONVERT(DATE, return_date_str, 105);
+
+ALTER TABLE dbo.BookIssues
+DROP COLUMN issue_date_str,
+            due_date_str,
+            return_date_str;
+
+-- Fix fine_amount data type to support decimal precision
+ALTER TABLE dbo.BookIssues
+ALTER COLUMN fine_amount DECIMAL(15, 2);
+
+ALTER TABLE dbo.BookIssues
+ALTER COLUMN issue_id INT NOT NULL;
+
+ALTER TABLE dbo.BookIssues
+ADD CONSTRAINT PK_BookIssues
+PRIMARY KEY (issue_id);
+
+ALTER TABLE dbo.BookIssues
+ADD CONSTRAINT FK_BookIssues_Students
+FOREIGN KEY (student_id)
+REFERENCES dbo.Students(student_id);
+
+ALTER TABLE dbo.BookIssues
+ADD CONSTRAINT FK_BookIssues_Books
+FOREIGN KEY (book_id)
+REFERENCES dbo.LibraryBooks(book_id);
+
+
+/* =========================================================
+   9. BUILDINGS
+   ========================================================= */
+
+-- Check duplicates
+SELECT building_id, COUNT(*) AS duplicate_count
+FROM dbo.Buildings
+GROUP BY building_id
+HAVING COUNT(*) > 1;
+
+ALTER TABLE dbo.Buildings
+ALTER COLUMN building_id INT NOT NULL;
+
+ALTER TABLE dbo.Buildings
+ADD CONSTRAINT PK_Buildings
+PRIMARY KEY (building_id);
+
+
+/* =========================================================
+   10. ROOMS
+   ========================================================= */
+
+-- Check duplicates
+SELECT room_id, COUNT(*) AS duplicate_count
+FROM dbo.Rooms
+GROUP BY room_id
+HAVING COUNT(*) > 1;
+
+-- Convert Room Capacity from Text to Numeric (Fixes Data Type Error)
+UPDATE dbo.Rooms SET capacity = LTRIM(RTRIM(capacity));
+ALTER TABLE dbo.Rooms ALTER COLUMN capacity INT;
+
+ALTER TABLE dbo.Rooms
+ALTER COLUMN room_id INT NOT NULL;
+
+ALTER TABLE dbo.Rooms
+ADD CONSTRAINT PK_Rooms
+PRIMARY KEY (room_id);
+
+ALTER TABLE dbo.Rooms
+ADD CONSTRAINT FK_Rooms_Buildings
+FOREIGN KEY (building_id)
+REFERENCES dbo.Buildings(building_id);
+
+
+/* =========================================================
+   11. FEES
+   ========================================================= */
+
+-- Nullify invalid payment date strings before conversion
+UPDATE dbo.Fees
+SET payment_date_str = NULL
+WHERE payment_date_str IN ('NULL', '');
+
+-- Convert date string columns to proper DATE columns (safe add -> update -> drop pattern)
+ALTER TABLE dbo.Fees
+ADD due_date DATE,
+    payment_date DATE;
+
+UPDATE dbo.Fees
+SET due_date =
+        TRY_CONVERT(DATE, due_date_str, 120),
+    payment_date =
+        TRY_CONVERT(DATE, payment_date_str, 120);
+
+ALTER TABLE dbo.Fees
+DROP COLUMN due_date_str,
+            payment_date_str;
+
+-- Fix amount data type to support decimal precision
+ALTER TABLE dbo.Fees
+ALTER COLUMN amount DECIMAL(15, 2);
+
+ALTER TABLE dbo.Fees
+ALTER COLUMN fee_id INT NOT NULL;
+
+ALTER TABLE dbo.Fees
+ADD CONSTRAINT PK_Fees
+PRIMARY KEY (fee_id);
+
+ALTER TABLE dbo.Fees
+ADD CONSTRAINT FK_Fees_Students
+FOREIGN KEY (student_id)
+REFERENCES dbo.Students(student_id);
+
+
+/* =========================================================
+   12. PAYMENTS
+   ========================================================= */
+
+-- Convert payment_date_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.Payments
+ADD payment_date DATE;
+
+UPDATE dbo.Payments
+SET payment_date =
+    TRY_CONVERT(DATE, payment_date_str, 120);
+
+ALTER TABLE dbo.Payments
+DROP COLUMN payment_date_str;
+
+-- Fix amount_paid data type to support decimal precision
+ALTER TABLE dbo.Payments
+ALTER COLUMN amount_paid DECIMAL(15, 2);
+
+ALTER TABLE dbo.Payments
+ALTER COLUMN payment_id INT NOT NULL;
+
+ALTER TABLE dbo.Payments
+ADD CONSTRAINT PK_Payments
+PRIMARY KEY (payment_id);
+
+ALTER TABLE dbo.Payments
+ADD CONSTRAINT FK_Payments_Fees
+FOREIGN KEY (fee_id)
+REFERENCES dbo.Fees(fee_id);
+
+
+/* =========================================================
+   13. EXAMINATIONS
+   ========================================================= */
+
+-- Convert exam_date_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.Examinations
+ADD exam_date DATE;
+
+UPDATE dbo.Examinations
+SET exam_date =
+    TRY_CONVERT(DATE, exam_date_str, 105);
+
+ALTER TABLE dbo.Examinations
+DROP COLUMN exam_date_str;
+
+ALTER TABLE dbo.Examinations
+ALTER COLUMN exam_id INT NOT NULL;
+
+ALTER TABLE dbo.Examinations
+ADD CONSTRAINT PK_Examinations
+PRIMARY KEY (exam_id);
+
+ALTER TABLE dbo.Examinations
+ADD CONSTRAINT FK_Examinations_Courses
+FOREIGN KEY (course_id)
+REFERENCES dbo.Courses(course_id);
+
+
+/* =========================================================
+   14. EXAMRESULTS
+   ========================================================= */
+
+-- Remove duplicates
+DELETE FROM dbo.ExamResults
+WHERE result_id NOT IN (
+    SELECT MIN(result_id)
+    FROM dbo.ExamResults
+    GROUP BY student_id, exam_id
+);
+
+-- Fix marks_obtained data type to support decimal precision
+ALTER TABLE dbo.ExamResults
+ALTER COLUMN marks_obtained DECIMAL(5, 2);
+
+ALTER TABLE dbo.ExamResults
+ALTER COLUMN student_id INT NOT NULL;
+
+ALTER TABLE dbo.ExamResults
+ALTER COLUMN exam_id INT NOT NULL;
+
+ALTER TABLE dbo.ExamResults
+ADD CONSTRAINT PK_ExamResults
+PRIMARY KEY (student_id, exam_id);
+
+ALTER TABLE dbo.ExamResults
+ADD CONSTRAINT FK_ExamResults_Students
+FOREIGN KEY (student_id)
+REFERENCES dbo.Students(student_id);
+
+ALTER TABLE dbo.ExamResults
+ADD CONSTRAINT FK_ExamResults_Examinations
+FOREIGN KEY (exam_id)
+REFERENCES dbo.Examinations(exam_id);
+
+
+/* =========================================================
+   15. GRADES
+   ========================================================= */
+
+-- Convert updated_at_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.Grades
+ADD updated_at DATE;
+
+UPDATE dbo.Grades
+SET updated_at =
+    TRY_CONVERT(DATE, updated_at_str, 120);
+
+ALTER TABLE dbo.Grades
+DROP COLUMN updated_at_str;
+
+-- Fix final_marks data type to support decimal precision
+ALTER TABLE dbo.Grades
+ALTER COLUMN final_marks DECIMAL(5, 2);
+
+ALTER TABLE dbo.Grades
+ALTER COLUMN grade_id INT NOT NULL;
+
+ALTER TABLE dbo.Grades
+ADD CONSTRAINT PK_Grades
+PRIMARY KEY (grade_id);
+
+ALTER TABLE dbo.Grades
+ADD CONSTRAINT FK_Grades_Enrollments
+FOREIGN KEY (enrollment_id)
+REFERENCES dbo.Enrollments(enrollment_id);
+
+
+/* =========================================================
+   16. COURSESYLLABUS
+   ========================================================= */
+
+-- Check duplicates
+SELECT course_id, COUNT(*) AS duplicate_count
+FROM dbo.CourseSyllabus
+GROUP BY course_id
+HAVING COUNT(*) > 1;
+
+-- Convert last_updated_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.CourseSyllabus
+ADD last_updated DATE;
+
+UPDATE dbo.CourseSyllabus
+SET last_updated = TRY_CONVERT(DATE, last_updated_str, 120);
+
+ALTER TABLE dbo.CourseSyllabus
+DROP COLUMN last_updated_str;
+
+ALTER TABLE dbo.CourseSyllabus
+ALTER COLUMN course_id INT NOT NULL;
+
+ALTER TABLE dbo.CourseSyllabus
+ADD CONSTRAINT PK_CourseSyllabus
+PRIMARY KEY (course_id);
+
+ALTER TABLE dbo.CourseSyllabus
+ADD CONSTRAINT FK_CourseSyllabus_Courses
+FOREIGN KEY (course_id)
+REFERENCES dbo.Courses(course_id);
+
+
+/* =========================================================
+   17. PROJECTMEMBERS
+   ========================================================= */
+
+-- Remove duplicates
+DELETE FROM dbo.ProjectMembers
+WHERE member_id NOT IN (
+    SELECT MIN(member_id)
+    FROM dbo.ProjectMembers
+    GROUP BY student_id, project_id
+);
+
+-- Convert join_date_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.ProjectMembers
+ADD join_date DATE;
+
+UPDATE dbo.ProjectMembers
+SET join_date = TRY_CONVERT(DATE, join_date_str, 120);
+
+ALTER TABLE dbo.ProjectMembers
+DROP COLUMN join_date_str;
+
+ALTER TABLE dbo.ProjectMembers
+ALTER COLUMN student_id INT NOT NULL;
+
+ALTER TABLE dbo.ProjectMembers
+ALTER COLUMN project_id INT NOT NULL;
+
+ALTER TABLE dbo.ProjectMembers
+ADD CONSTRAINT PK_ProjectMembers
+PRIMARY KEY (student_id, project_id);
+
+
+/* =========================================================
+   18. RESEARCHPROJECTS
+   ========================================================= */
+
+-- Convert date string columns to proper DATE columns (safe add -> update -> drop pattern)
+ALTER TABLE dbo.ResearchProjects
+ADD start_date DATE,
+    end_date DATE;
+
+UPDATE dbo.ResearchProjects
+SET start_date =
+        TRY_CONVERT(DATE, start_date_str, 120),
+    end_date =
+        TRY_CONVERT(DATE, end_date_str, 120);
+
+ALTER TABLE dbo.ResearchProjects
+DROP COLUMN start_date_str,
+            end_date_str;
+
+-- Fix budget data type to support decimal precision
+ALTER TABLE dbo.ResearchProjects
+ALTER COLUMN budget DECIMAL(15, 2);
+
+ALTER TABLE dbo.ResearchProjects
+ALTER COLUMN project_id INT NOT NULL;
+
+ALTER TABLE dbo.ResearchProjects
+ADD CONSTRAINT PK_ResearchProjects
+PRIMARY KEY (project_id);
+
+ALTER TABLE dbo.ResearchProjects
+ADD CONSTRAINT FK_ResearchProjects_Faculty
+FOREIGN KEY (faculty_id)
+REFERENCES dbo.Faculty(faculty_id);
+
+ALTER TABLE dbo.ResearchProjects
+ADD CONSTRAINT FK_ResearchProjects_Departments
+FOREIGN KEY (dept_id)
+REFERENCES dbo.Departments(dept_id);
+
+ALTER TABLE dbo.ProjectMembers
+ADD CONSTRAINT FK_ProjectMembers_Projects
+FOREIGN KEY (project_id)
+REFERENCES dbo.ResearchProjects(project_id);
+
+
+/* =========================================================
+   19. REVENUESUMMARY
+   ========================================================= */
+
+-- Convert month_year string to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.RevenueSummary
+ADD summary_date DATE;
+
+UPDATE dbo.RevenueSummary
+SET summary_date =
+    TRY_CONVERT(DATE, month_year + '-01', 120);
+
+ALTER TABLE dbo.RevenueSummary
+DROP COLUMN month_year;
+
+-- Fix total_fees_collected data type to support decimal precision
+ALTER TABLE dbo.RevenueSummary
+ALTER COLUMN total_fees_collected DECIMAL(15, 2);
+
+ALTER TABLE dbo.RevenueSummary
+ALTER COLUMN summary_id INT NOT NULL;
+
+ALTER TABLE dbo.RevenueSummary
+ADD CONSTRAINT PK_RevenueSummary
+PRIMARY KEY (summary_id);
+
+
+/* =========================================================
+   20. STUDENTSECTIONASSIGNMENTS
+   ========================================================= */
+
+-- Remove duplicates
+DELETE FROM dbo.StudentSectionAssignments
+WHERE assignment_id NOT IN (
+    SELECT MIN(assignment_id)
+    FROM dbo.StudentSectionAssignments
+    GROUP BY student_id, section_id
+);
+
+-- Convert assigned_date_str to proper DATE column (safe add -> update -> drop pattern)
+ALTER TABLE dbo.StudentSectionAssignments
+ADD assigned_date DATE;
+
+UPDATE dbo.StudentSectionAssignments
+SET assigned_date =
+    TRY_CONVERT(DATE, assigned_date_str, 105);
+
+ALTER TABLE dbo.StudentSectionAssignments
+DROP COLUMN assigned_date_str;
+
+ALTER TABLE dbo.StudentSectionAssignments
+ALTER COLUMN assignment_id INT NOT NULL;
+
+ALTER TABLE dbo.StudentSectionAssignments
+ADD CONSTRAINT PK_StudentSectionAssignments
+PRIMARY KEY (assignment_id);
+
+ALTER TABLE dbo.StudentSectionAssignments
+ADD CONSTRAINT FK_SSA_Students
+FOREIGN KEY (student_id)
+REFERENCES dbo.Students(student_id);
+
+ALTER TABLE dbo.StudentSectionAssignments
+ADD CONSTRAINT FK_SSA_Sections
+FOREIGN KEY (section_id)
+REFERENCES dbo.Sections(section_id);
+
+
+/* =========================================================
+   ADDITIONAL DATA STANDARDIZATION
+   ========================================================= */
+
+-- Fix Student Phone Numbers (Ensuring 11-digit standard)
+UPDATE dbo.Students SET phone = LEFT(phone, 11) WHERE LEN(phone) > 11;
+UPDATE dbo.Students SET phone = '0' + phone WHERE LEN(phone) = 10;
+
+
+/* =========================================================
+   FINAL AUDIT
+   ========================================================= */
+
+-- Tables without Primary Keys
+SELECT
+    t.name AS TableName,
+    'MISSING PRIMARY KEY' AS Status
+FROM sys.tables t
+LEFT JOIN sys.indexes i
+    ON t.object_id = i.object_id
+    AND i.is_primary_key = 1
+WHERE i.object_id IS NULL
+ORDER BY t.name;
+
+-- Check orphan records globally
+SELECT *
+FROM dbo.Enrollments e
+LEFT JOIN dbo.Students s
+    ON e.student_id = s.student_id
+WHERE s.student_id IS NULL;
+
+PRINT 'DATABASE CLEANUP & NORMALIZATION COMPLETED SUCCESSFULLY';
